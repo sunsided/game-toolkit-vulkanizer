@@ -1,0 +1,45 @@
+[package]
+name = "game-toolkit-vulkanizer"
+version = "0.1.0"
+description = "A GPU-driven renderer for game-toolkit, ported from vulkanizer: meshlets, mesh LODs, GPU frustum and two-pass occlusion culling with indirect-count draws, and an optional mesh-shader pipeline."
+keywords = ["gamedev", "gpu-driven", "meshlets", "culling", "game-toolkit"]
+categories = ["game-development", "rendering"]
+edition = "2024"
+rust-version = "1.95"
+license = "EUPL-1.2"
+authors = ["Markus Mayer"]
+repository = "https://github.com/sunsided/game-toolkit-vulkanizer"
+readme = "README.md"
+include = ["/src", "/examples", "/README.md", "/LICENSE", "/LICENSE-vulkanizer", "/Cargo.toml"]
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+game-toolkit = { version = "0.12", default-features = false, features = ["compute"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+meshopt = "0.7"
+tobj = "4"
+
+[dev-dependencies]
+env_logger = "0.11"
+game-toolkit = { version = "0.12", default-features = false, features = ["compute", "ui"] }
+naga = { version = "30", features = ["wgsl-in"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[lints.clippy]
+missing_docs_in_private_items = "warn"
+dbg_macro = "warn"
+todo = "warn"
+manual_let_else = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+mod_module_files = "deny"
+
+# Mesh processing (meshopt, LOD simplification) is slow without optimizations.
+[profile.dev.package."*"]
+opt-level = 3

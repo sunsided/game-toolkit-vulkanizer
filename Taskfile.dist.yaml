@@ -1,0 +1,69 @@
+# https://taskfile.dev
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task --list --sort=none
+    silent: true
+
+  run:
+    desc: "Run the demo (100 000 objects; pass OBJ paths after --, e.g. task run -- bunny.obj)"
+    cmds:
+      - cargo run --release --example vulkanizer -- {{.CLI_ARGS}}
+
+  run:models:
+    desc: Run the demo with the Stanford bunny and dragon (downloads them first)
+    deps: [assets]
+    cmds:
+      - cargo run --release --example vulkanizer -- assets/bunny.obj assets/dragon.obj {{.CLI_ARGS}}
+
+  assets:
+    desc: "Download the Stanford bunny and dragon OBJs (McGuire Computer Graphics Archive) into assets/"
+    vars:
+      MODELS: bunny dragon
+      URL: https://casual-effects.com/g3d/data10/research/model
+    status:
+      - test -f assets/bunny.obj
+      - test -f assets/dragon.obj
+    cmds:
+      - mkdir -p assets
+      - for: { var: MODELS, split: ' ' }
+        cmd: curl -fL --retry 2 -o assets/{{.ITEM}}.zip {{.URL}}/{{.ITEM}}/{{.ITEM}}.zip && unzip -o -q assets/{{.ITEM}}.zip {{.ITEM}}.obj -d assets && rm assets/{{.ITEM}}.zip
+
+  run:vertex:
+    desc: Run the demo with the vertex pipeline instead of mesh shaders
+    cmds:
+      - cargo run --release --example vulkanizer -- --vertex-pipeline {{.CLI_ARGS}}
+
+  screenshot:
+    desc: "Save the window after 3 seconds to OUT (default docs/mesh-shading.png), then quit"
+    vars:
+      OUT: '{{ .OUT | default "docs/mesh-shading.png" }}'
+    cmds:
+      - cargo run --release --example vulkanizer -- --screenshot {{.OUT}} {{.CLI_ARGS}}
+
+  test:
+    desc: Run the tests (layouts, mesh processing, camera math, WGSL validation)
+    cmds:
+      - cargo test
+
+  lint:
+    desc: Pedantic clippy with warnings as errors
+    cmds:
+      - cargo clippy --all-targets -- -D warnings -W clippy::pedantic
+
+  doc:
+    desc: Build the docs, private items included
+    env:
+      RUSTDOCFLAGS: -D warnings
+    cmds:
+      - cargo doc --no-deps --document-private-items
+
+  ci:
+    desc: Format check, lint, docs and tests
+    cmds:
+      - cargo fmt --check
+      - task: lint
+      - task: doc
+      - task: test
