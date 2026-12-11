@@ -19,7 +19,8 @@
 //! // In AppConfig:
 //! //     msaa_samples: 1,
 //! //     required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
-//! //     device_hook: Some(game_toolkit_vulkanizer::device_hook(true)),
+//! //    preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
+//! //    experimental_features: game_toolkit_vulkanizer::experimental_features(),
 //! use game_toolkit_vulkanizer::{Camera, Geometry, MeshData, Renderer, Settings};
 //!
 //! let mut geometry = Geometry::default();
@@ -42,7 +43,6 @@ pub use renderer::{Renderer, RendererError};
 
 use game_toolkit::prelude::{Rng, wgpu};
 use glam::{Mat4, Quat, Vec3};
-use std::sync::Arc;
 
 /// Device features that [`Renderer`] needs: draw counts from a buffer, and the draw index
 /// in `first_instance`.
@@ -122,69 +122,25 @@ pub struct Stats {
     pub main_draws: u32,
 }
 
-/// The type of `AppConfig::device_hook`: edits the device request before game-toolkit
-/// sends it.
-pub type DeviceHook = Arc<dyn Fn(&wgpu::Adapter, &mut wgpu::DeviceDescriptor<'_>) + Send + Sync>;
-
 /// Storage buffers that one shader stage of the renderer binds at most (the cull shader).
+///
+/// game-toolkit asks for 8 wherever the adapter has them.
 pub const STORAGE_BUFFERS_PER_STAGE: u32 = 8;
 
-/// A device hook for `AppConfig::device_hook` that sets up the device for [`Renderer`].
+/// wgpu's opt-in token for experimental features, for `AppConfig::experimental_features`.
 ///
-/// It raises `max_storage_buffers_per_shader_stage` to 8 (game-toolkit asks for the
-/// downlevel default of 4).
-///
-/// With `mesh_shaders` true, and only on adapters that support them, it also turns on the
-/// mesh-shader path: [`MESH_SHADER_FEATURES`], the adapter's mesh-shader limits and wgpu's
-/// unsafe opt-in for experimental features. wgpu warns that experimental features can have
-/// bugs. Elsewhere the renderer uses the vertex pipeline.
+/// Pass it together with [`MESH_SHADER_FEATURES`] in `AppConfig::preferred_features` to turn
+/// on the mesh-shader path where the adapter supports it. wgpu warns that experimental
+/// features can have bugs. Without the token the renderer uses the vertex pipeline.
 #[must_use]
-pub fn device_hook(mesh_shaders: bool) -> DeviceHook {
-    Arc::new(move |adapter, desc| {
-        let limits = &mut desc.required_limits;
-        limits.max_storage_buffers_per_shader_stage = limits
-            .max_storage_buffers_per_shader_stage
-            .max(STORAGE_BUFFERS_PER_STAGE);
-        if !mesh_shaders || !adapter.features().contains(MESH_SHADER_FEATURES) {
-            return;
-        }
-
-        desc.required_features |= MESH_SHADER_FEATURES;
-        desc.required_limits = with_mesh_shader_limits(&desc.required_limits, &adapter.limits());
-        desc.experimental_features = experimental_features();
-    })
-}
-
-/// wgpu's token for experimental features.
 #[expect(
     unsafe_code,
-    reason = "wgpu marks the opt-in unsafe because experimental features can have bugs; \
-              the caller opts in with device_hook(true)"
+    reason = "wgpu marks the opt-in unsafe because experimental features can have bugs"
 )]
-fn experimental_features() -> wgpu::ExperimentalFeatures {
+pub fn experimental_features() -> wgpu::ExperimentalFeatures {
     // SAFETY: The caller of `ExperimentalFeatures::enabled` accepts that wgpu's
-    // experimental features can have bugs. We use only the mesh-shader feature, and only
-    // when the caller passes `true` to `device_hook`.
+    // experimental features can have bugs. The renderer uses only the mesh-shader feature.
     unsafe { wgpu::ExperimentalFeatures::enabled() }
-}
-
-/// `limits` with the mesh-shader limits of `adapter` (they are zero by default).
-fn with_mesh_shader_limits(limits: &wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::Limits {
-    wgpu::Limits {
-        max_task_workgroup_total_count: adapter.max_task_workgroup_total_count,
-        max_task_workgroups_per_dimension: adapter.max_task_workgroups_per_dimension,
-        max_mesh_workgroup_total_count: adapter.max_mesh_workgroup_total_count,
-        max_mesh_workgroups_per_dimension: adapter.max_mesh_workgroups_per_dimension,
-        max_task_invocations_per_workgroup: adapter.max_task_invocations_per_workgroup,
-        max_task_invocations_per_dimension: adapter.max_task_invocations_per_dimension,
-        max_mesh_invocations_per_workgroup: adapter.max_mesh_invocations_per_workgroup,
-        max_mesh_invocations_per_dimension: adapter.max_mesh_invocations_per_dimension,
-        max_task_payload_size: adapter.max_task_payload_size,
-        max_mesh_output_vertices: adapter.max_mesh_output_vertices,
-        max_mesh_output_primitives: adapter.max_mesh_output_primitives,
-        max_mesh_output_layers: adapter.max_mesh_output_layers,
-        ..limits.clone()
-    }
 }
 
 /// `count` draws spread over `mesh_count` meshes in turn, each at a random place in a cube

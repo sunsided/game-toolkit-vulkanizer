@@ -40,7 +40,8 @@ use game_toolkit_vulkanizer::{Camera, Geometry, MeshData, Renderer, Settings};
 // In AppConfig:
 //     msaa_samples: 1,
 //     required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
-//     device_hook: Some(game_toolkit_vulkanizer::device_hook(true)),
+//    preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
+//    experimental_features: game_toolkit_vulkanizer::experimental_features(),
 
 let mut geometry = Geometry::default();
 geometry.add_mesh(&MeshData::load_obj("bunny.obj")?)?;
@@ -79,10 +80,11 @@ flowchart TD
 
 Native only: indirect-count draws are not in WebGPU. The device needs
 `MULTI_DRAW_INDIRECT_COUNT` and `INDIRECT_FIRST_INSTANCE`, and 8 storage buffers per shader
-stage (`device_hook` asks for them). The mesh-shader path also needs
-`EXPERIMENTAL_MESH_SHADER` and `SHADER_DRAW_INDEX`. `device_hook(true)` turns it on where the
-adapter has both. That takes wgpu's unsafe opt-in for experimental features: the crate's
-only `unsafe` block. `device_hook(false)` never opts in, and the vertex pipeline runs.
+stage (game-toolkit asks for 8 wherever the adapter has them). The mesh-shader path also
+needs `EXPERIMENTAL_MESH_SHADER` and `SHADER_DRAW_INDEX`: list them in `preferred_features`
+and pass `experimental_features()` to turn it on where the adapter has both. That token is
+wgpu's unsafe opt-in for experimental features and the crate's only `unsafe` block. Without
+it the vertex pipeline runs.
 
 Tested on Vulkan:
 

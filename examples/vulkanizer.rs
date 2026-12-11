@@ -299,7 +299,8 @@ fn main() -> Result<()> {
         msaa_samples: 1,
         depth_format: None,
         required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
-        device_hook: Some(game_toolkit_vulkanizer::device_hook(true)),
+        preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
+        experimental_features: game_toolkit_vulkanizer::experimental_features(),
         ..Default::default()
     })
 }

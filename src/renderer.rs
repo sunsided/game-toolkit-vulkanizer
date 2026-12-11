@@ -53,7 +53,8 @@ pub enum RendererError {
     /// The device lacks a feature that the renderer needs.
     MissingFeatures(wgpu::Features),
     /// The device allows fewer storage buffers per shader stage than
-    /// [`crate::STORAGE_BUFFERS_PER_STAGE`]. Install [`crate::device_hook`].
+    /// [`crate::STORAGE_BUFFERS_PER_STAGE`]: the adapter has fewer, or
+    /// `AppConfig::required_limits` lowers them.
     TooFewStorageBuffers(u32),
     /// There are more draws than fit into a `u32`.
     TooManyDraws,
@@ -143,8 +144,9 @@ struct SizedState {
 /// A GPU-driven renderer for many instances of a few meshes.
 ///
 /// Draw it inside a game-toolkit custom pass with [`Self::render`]. The device needs
-/// [`crate::REQUIRED_FEATURES`]. and the limits that [`crate::device_hook`] sets. The
-/// mesh-shader path also needs the features that the hook asks for.
+/// [`crate::REQUIRED_FEATURES`] and [`crate::STORAGE_BUFFERS_PER_STAGE`] storage buffers per
+/// shader stage. The mesh-shader path also needs [`crate::MESH_SHADER_FEATURES`] and
+/// [`crate::experimental_features`].
 pub struct Renderer {
     /// Number of draws.
     draw_count: u32,
@@ -181,7 +183,7 @@ impl Renderer {
     /// for a draw with a bad mesh index, [`RendererError::TooManyDraws`] past `u32::MAX`
     /// draws, [`RendererError::MissingFeatures`] when the device lacks
     /// [`crate::REQUIRED_FEATURES`], and [`RendererError::TooFewStorageBuffers`] when the
-    /// device was made without [`crate::device_hook`].
+    /// device allows fewer than [`crate::STORAGE_BUFFERS_PER_STAGE`].
     pub fn new(
         device: &wgpu::Device,
         geometry: &Geometry,
@@ -267,11 +269,11 @@ impl Renderer {
         self.prepare(pass.device, pass.format(), pass.size());
         let mesh_shading = settings.mesh_shading && self.mesh_shading_supported;
         self.write_frame_data(pass.queue, pass.size(), camera, cull_camera, settings);
-        let target = pass.view().clone();
+        let target = pass.view;
 
         for kind in [Pass::Prepass, Pass::Main] {
             self.record_cull(pass.encoder, kind);
-            self.record_geometry(pass.encoder, &target, kind, mesh_shading);
+            self.record_geometry(pass.encoder, target, kind, mesh_shading);
             if kind == Pass::Prepass {
                 self.record_hzb(pass.encoder);
             }
