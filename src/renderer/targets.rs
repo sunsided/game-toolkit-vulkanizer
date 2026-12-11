@@ -1,19 +1,14 @@
-//! Size-dependent GPU resources: the depth buffer and the depth pyramid (HZB).
+//! Size-dependent GPU resources: the depth pyramid (HZB).
 
 use game_toolkit::prelude::wgpu;
-
-/// Format of the depth buffer. Reversed Z: 1 at the near plane, 0 at infinity.
-pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Format of the depth pyramid. A storage format that every WebGPU adapter supports.
 const HZB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
-/// The depth buffer and the depth pyramid for one target size.
+/// The depth pyramid for one target size.
 pub struct Targets {
     /// Target size in pixels that these resources were made for.
     pub size: [u32; 2],
-    /// View of the depth buffer, for the render passes and the first HZB kernel.
-    pub depth: wgpu::TextureView,
     /// View of every mip of the depth pyramid, for the cull pass.
     pub hzb: wgpu::TextureView,
     /// One single-mip view per pyramid level, finest first.
@@ -27,20 +22,6 @@ impl Targets {
     /// Creates the resources for a target of `size` pixels (each axis at least 1).
     pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
         let size = size.map(|s| s.max(1));
-        let depth = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("vulkanizer.depth"),
-                size: extent(size),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
         let hzb_size = size.map(previous_power_of_two);
         let mips = mip_count(hzb_size);
         let hzb = device.create_texture(&wgpu::TextureDescriptor {
@@ -66,7 +47,6 @@ impl Targets {
 
         Self {
             size,
-            depth,
             hzb: hzb.create_view(&wgpu::TextureViewDescriptor::default()),
             hzb_mips,
             hzb_size,

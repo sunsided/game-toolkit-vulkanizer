@@ -39,9 +39,11 @@ use game_toolkit_vulkanizer::{Camera, Geometry, MeshData, Renderer, Settings};
 
 // In AppConfig:
 //     msaa_samples: 1,
+//     depth_format: Some(game_toolkit_vulkanizer::DEPTH_FORMAT),
+//     reversed_z: true,
 //     required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
-//    preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
-//    experimental_features: game_toolkit_vulkanizer::experimental_features(),
+//     preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
+//     experimental_features: game_toolkit_vulkanizer::experimental_features(),
 
 let mut geometry = Geometry::default();
 geometry.add_mesh(&MeshData::load_obj("bunny.obj")?)?;
@@ -58,7 +60,7 @@ Each frame runs two passes:
 
 ```mermaid
 flowchart TD
-    A[cull: draws visible last frame] --> B[draw into cleared colour + depth]
+    A[cull: draws visible last frame] --> B[draw into the frame's colour + depth]
     B --> C[build depth pyramid]
     C --> D[cull: everything vs. pyramid, store visibility]
     D --> E[draw newly visible on top]
@@ -85,6 +87,14 @@ needs `EXPERIMENTAL_MESH_SHADER` and `SHADER_DRAW_INDEX`: list them in `preferre
 and pass `experimental_features()` to turn it on where the adapter has both. That token is
 wgpu's unsafe opt-in for experimental features and the crate's only `unsafe` block. Without
 it the vertex pipeline runs.
+
+The renderer draws into game-toolkit's own colour and depth buffers, so it needs a
+single-sampled, reversed-Z depth buffer of `DEPTH_FORMAT` (`Depth32Float`): set
+`msaa_samples: 1`, `depth_format: Some(DEPTH_FORMAT)` and `reversed_z: true`. The background is
+the frame's clear colour. Toolkit meshes drawn earlier in the frame end up in the same depth
+buffer and depth pyramid. For their depth to agree with the renderer's, the toolkit
+`Camera3D` must match the renderer's `Camera`: the same view, field of view and near plane,
+and `far: f32::INFINITY`.
 
 Tested on Vulkan:
 

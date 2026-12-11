@@ -14,14 +14,14 @@ include = ["/src", "/examples", "/README.md", "/LICENSE", "/LICENSE-vulkanizer",
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
-game-toolkit = { version = "0.13", default-features = false, features = ["compute"] }
+game-toolkit = { version = "0.14", default-features = false, features = ["compute"] }
 glam = { version = "0.30", features = ["bytemuck"] }
 meshopt = "0.7"
 tobj = "4"
 
 [dev-dependencies]
 env_logger = "0.11"
-game-toolkit = { version = "0.13", default-features = false, features = ["compute", "ui"] }
+game-toolkit = { version = "0.14", default-features = false, features = ["compute", "ui"] }
 naga = { version = "30", features = ["wgsl-in"] }
 
 [lints.rust]

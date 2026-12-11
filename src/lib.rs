@@ -18,6 +18,8 @@
 //!
 //! // In AppConfig:
 //! //     msaa_samples: 1,
+//! //     depth_format: Some(game_toolkit_vulkanizer::DEPTH_FORMAT),
+//! //     reversed_z: true,
 //! //     required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
 //! //    preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
 //! //    experimental_features: game_toolkit_vulkanizer::experimental_features(),
@@ -121,6 +123,11 @@ pub struct Stats {
     /// Objects drawn in the second pass (newly visible).
     pub main_draws: u32,
 }
+
+/// Format of the depth buffer that [`Renderer`] draws into: set `AppConfig::depth_format`
+/// to `Some(DEPTH_FORMAT)`, with `AppConfig::reversed_z` (1 at the near plane, 0 at
+/// infinity).
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Storage buffers that one shader stage of the renderer binds at most (the cull shader).
 ///

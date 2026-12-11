@@ -13,6 +13,10 @@ use game_toolkit_vulkanizer::{Camera, Geometry, MeshData, Renderer, Settings, St
 use glam::Vec3;
 use std::path::PathBuf;
 
+/// The original's background colour: (34, 34, 29) / 255 in linear light, given in sRGB as
+/// game-toolkit takes it.
+const BACKGROUND: [f32; 4] = [0.4, 0.4, 0.371, 1.0];
+
 /// Number of objects, like the original's `kMaxDrawCount`.
 const DRAW_COUNT: u32 = 100_000;
 
@@ -140,6 +144,7 @@ impl Game for Demo {
             &self.cull_camera,
             &self.settings,
         );
+        frame.clear_color = BACKGROUND;
         frame.custom(&mut ctx.gfx, |pass| {
             renderer.render(pass, camera, cull_camera, settings);
         });
@@ -297,7 +302,8 @@ fn main() -> Result<()> {
         height: 720,
         vsync: false,
         msaa_samples: 1,
-        depth_format: None,
+        depth_format: Some(game_toolkit_vulkanizer::DEPTH_FORMAT),
+        reversed_z: true,
         required_features: game_toolkit_vulkanizer::REQUIRED_FEATURES,
         preferred_features: game_toolkit_vulkanizer::MESH_SHADER_FEATURES,
         experimental_features: game_toolkit_vulkanizer::experimental_features(),

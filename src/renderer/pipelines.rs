@@ -1,7 +1,7 @@
 //! Shader modules and pipelines. Bind group layouts come from the shaders (automatic
 //! layouts), so the WGSL files are the single source of the binding tables.
 
-use super::targets::DEPTH_FORMAT;
+use crate::DEPTH_FORMAT;
 use game_toolkit::prelude::wgpu;
 
 /// Declarations that every shader starts with.

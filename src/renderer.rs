@@ -4,7 +4,7 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     A[cull: draws visible last frame] --> B[draw into cleared colour + depth]
+//!     A[cull: draws visible last frame] --> B[draw into the frame's colour + depth]
 //!     B --> C[build depth pyramid]
 //!     C --> D[cull: everything vs. pyramid, store visibility]
 //!     D --> E[draw newly visible on top]
@@ -28,14 +28,6 @@ const CULL_GROUP_SIZE: u32 = 64;
 
 /// Threads per axis of a workgroup of the HZB kernels.
 const HZB_GROUP_SIZE: u32 = 8;
-
-/// The original's background colour (34, 34, 29).
-const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 34.0 / 255.0,
-    g: 34.0 / 255.0,
-    b: 29.0 / 255.0,
-    a: 1.0,
-};
 
 /// Size in bytes of one `DrawIndexedIndirectArgs`.
 const INDEXED_COMMAND_SIZE: u64 = 20;
@@ -137,8 +129,10 @@ struct SizedState {
     targets: Targets,
     /// Cull bind group per pass.
     cull: [wgpu::BindGroup; 2],
-    /// Bind groups of the pyramid kernels, one pair (output, input) per mip.
-    hzb: Vec<[wgpu::BindGroup; 2]>,
+    /// Bind groups of the pyramid kernels per mip: output, and input from the mip before.
+    /// Mip 0 has no input group: it reads the frame's depth buffer, whose view game-toolkit
+    /// may recreate, so [`Renderer::record_hzb`] binds it every frame.
+    hzb: Vec<(wgpu::BindGroup, Option<wgpu::BindGroup>)>,
 }
 
 /// A GPU-driven renderer for many instances of a few meshes.
@@ -244,15 +238,21 @@ impl Renderer {
         self.stats
     }
 
-    /// Records a frame into `pass`: clears the target, then culls and draws everything.
+    /// Records a frame into `pass`: culls and draws everything over what the frame holds.
+    ///
+    /// It draws into game-toolkit's colour and depth buffers, so it occludes toolkit meshes
+    /// drawn earlier in the frame and they occlude it, and the depth pyramid holds both.
+    /// That needs a toolkit `Camera3D` that matches `camera`: the same view, field of view
+    /// and near plane, and `far: f32::INFINITY`. The background is the frame's clear colour.
     ///
     /// `camera` is the view that is drawn. `cull_camera` is the view for culling and LOD
     /// selection: pass `camera` again, or a frozen copy to look at the culling from outside.
     ///
     /// # Panics
     ///
-    /// Panics if the target is multisampled: the depth pyramid needs single-sampled depth.
-    /// Set `AppConfig::msaa_samples` to 1.
+    /// Panics unless the frame has a single-sampled, reversed-Z depth buffer of
+    /// [`crate::DEPTH_FORMAT`]: set `AppConfig::msaa_samples` to 1,
+    /// `AppConfig::depth_format` to `Some(DEPTH_FORMAT)` and `AppConfig::reversed_z`.
     pub fn render(
         &mut self,
         pass: &mut CustomPass<'_>,
@@ -263,7 +263,19 @@ impl Renderer {
         assert_eq!(
             pass.multisample().count,
             1,
-            "the renderer needs msaa_samples = 1"
+            "the renderer needs AppConfig::msaa_samples = 1"
+        );
+        let depth = pass
+            .depth_view
+            .expect("the renderer needs AppConfig::depth_format = Some(DEPTH_FORMAT)");
+        assert_eq!(
+            depth.texture().format(),
+            crate::DEPTH_FORMAT,
+            "the renderer needs AppConfig::depth_format = Some(DEPTH_FORMAT)"
+        );
+        assert!(
+            pass.reversed_z(),
+            "the renderer needs AppConfig::reversed_z = true"
         );
         self.take_stats(pass.device);
         self.prepare(pass.device, pass.format(), pass.size());
@@ -273,9 +285,9 @@ impl Renderer {
 
         for kind in [Pass::Prepass, Pass::Main] {
             self.record_cull(pass.encoder, kind);
-            self.record_geometry(pass.encoder, target, kind, mesh_shading);
+            self.record_geometry(pass.encoder, target, depth, kind, mesh_shading);
             if kind == Pass::Prepass {
-                self.record_hzb(pass.encoder);
+                self.record_hzb(pass.device, pass.encoder, depth);
             }
         }
 
@@ -389,38 +401,40 @@ impl Renderer {
         })
     }
 
-    /// Pyramid bind groups per mip: group 0 is the output mip, group 1 the input (the depth
-    /// buffer for mip 0, else the mip before).
+    /// Pyramid bind groups per mip: group 0 is the output mip, group 1 the input (the mip
+    /// before; none for mip 0, see [`SizedState::hzb`]).
     fn hzb_bind_groups(
         &self,
         device: &wgpu::Device,
         targets: &Targets,
-    ) -> Vec<[wgpu::BindGroup; 2]> {
+    ) -> Vec<(wgpu::BindGroup, Option<wgpu::BindGroup>)> {
         targets
             .hzb_mips
             .iter()
             .enumerate()
             .map(|(mip, output)| {
-                let (pipeline, input) = match mip.checked_sub(1) {
-                    None => (&self.compute.hzb_from_depth, &targets.depth),
-                    Some(previous) => (&self.compute.hzb_downsample, &targets.hzb_mips[previous]),
-                };
+                let previous = mip
+                    .checked_sub(1)
+                    .map(|previous| &targets.hzb_mips[previous]);
+                let pipeline = self.hzb_pipeline(previous.is_none());
                 let output_group = bind_group(
                     device,
                     &pipeline.get_bind_group_layout(0),
                     &[wgpu::BindingResource::TextureView(output)],
                 );
-                let input_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("vulkanizer.hzb.input"),
-                    layout: &pipeline.get_bind_group_layout(1),
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: u32::from(mip != 0),
-                        resource: wgpu::BindingResource::TextureView(input),
-                    }],
-                });
-                [output_group, input_group]
+                let input_group = previous.map(|input| hzb_input_group(device, pipeline, 1, input));
+                (output_group, input_group)
             })
             .collect()
+    }
+
+    /// The pyramid kernel for mip 0 (from the depth buffer) or for a later mip.
+    fn hzb_pipeline(&self, from_depth: bool) -> &wgpu::ComputePipeline {
+        if from_depth {
+            &self.compute.hzb_from_depth
+        } else {
+            &self.compute.hzb_downsample
+        }
     }
 
     /// Vertex pipeline bind groups, one per pass.
@@ -493,21 +507,17 @@ impl Renderer {
         encoder.copy_buffer_to_buffer(&self.cull.count, 0, &self.cull.stats, offset, Some(4));
     }
 
-    /// Draws the commands that the cull pass for `kind` wrote. The prepass clears colour
-    /// and depth first.
+    /// Draws the commands that the cull pass for `kind` wrote over the frame's colour and
+    /// depth, which game-toolkit cleared.
     fn record_geometry(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
         kind: Pass,
         mesh_shading: bool,
     ) {
-        let sized = self.sized.as_ref().expect("prepare made the sized state");
         let geometry = self.geometry.as_ref().expect("prepare made the pipelines");
-        let (color_load, depth_load) = match kind {
-            Pass::Prepass => (wgpu::LoadOp::Clear(CLEAR_COLOR), wgpu::LoadOp::Clear(0.0)),
-            Pass::Main => (wgpu::LoadOp::Load, wgpu::LoadOp::Load),
-        };
 
         let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("vulkanizer.geometry"),
@@ -516,14 +526,14 @@ impl Renderer {
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load: color_load,
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &sized.targets.depth,
+                view: depth,
                 depth_ops: Some(wgpu::Operations {
-                    load: depth_load,
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -565,21 +575,24 @@ impl Renderer {
         }
     }
 
-    /// Builds the depth pyramid from the depth buffer, one dispatch per mip.
-    fn record_hzb(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Builds the depth pyramid from `depth`, one dispatch per mip.
+    fn record_hzb(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+    ) {
         let sized = self.sized.as_ref().expect("prepare made the sized state");
+        let depth_group = hzb_input_group(device, &self.compute.hzb_from_depth, 0, depth);
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("vulkanizer.hzb"),
             timestamp_writes: None,
         });
 
         let [width, height] = sized.targets.hzb_size;
-        for (mip, [output, input]) in (0u32..).zip(&sized.hzb) {
-            let pipeline = if mip == 0 {
-                &self.compute.hzb_from_depth
-            } else {
-                &self.compute.hzb_downsample
-            };
+        for (mip, (output, input)) in (0u32..).zip(&sized.hzb) {
+            let pipeline = self.hzb_pipeline(mip == 0);
+            let input = input.as_ref().unwrap_or(&depth_group);
             let (w, h) = ((width >> mip).max(1), (height >> mip).max(1));
             cpass.set_pipeline(pipeline);
             cpass.set_bind_group(0, output, &[]);
@@ -587,6 +600,23 @@ impl Renderer {
             cpass.dispatch_workgroups(w.div_ceil(HZB_GROUP_SIZE), h.div_ceil(HZB_GROUP_SIZE), 1);
         }
     }
+}
+
+/// The input group (group 1) of a pyramid kernel: `view` at `binding`.
+fn hzb_input_group(
+    device: &wgpu::Device,
+    pipeline: &wgpu::ComputePipeline,
+    binding: u32,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vulkanizer.hzb.input"),
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        }],
+    })
 }
 
 /// A bind group whose entries are `resources` at bindings 0, 1, 2, ...

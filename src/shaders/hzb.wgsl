@@ -9,7 +9,8 @@
 // Mip 0 from the depth buffer. Mip 0 is the largest power of two at most the depth size
 // per axis, so a texel covers between 1 and 2 depth pixels per axis: up to 3 when the
 // span is not aligned.
-@group(1) @binding(0) var depth: texture_depth_2d;
+// game-toolkit's depth buffer, bound as unfilterable float (it can be sampled that way).
+@group(1) @binding(0) var depth: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)
 fn from_depth(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -25,7 +26,7 @@ fn from_depth(@builtin(global_invocation_id) id: vec3<u32>) {
     var farthest = 1.0;
     for (var y = lo.y; y < hi.y; y++) {
         for (var x = lo.x; x < hi.x; x++) {
-            farthest = min(farthest, textureLoad(depth, vec2(x, y), 0));
+            farthest = min(farthest, textureLoad(depth, vec2(x, y), 0).x);
         }
     }
     textureStore(output, id.xy, vec4(farthest));
