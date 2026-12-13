@@ -10,6 +10,10 @@ The original is a C++ and raw Vulkan 1.3 engine. This port keeps its rendering t
 drops the plumbing that wgpu and game-toolkit already provide (volk, VMA, GLFW, swapchain,
 frame pacing, SPIRV-Reflect, descriptor templates, the ImGui backend).
 
+Here, each object has one level of detail. For detail that varies within a single mesh, see
+[dynamic-lod](https://github.com/sunsided/dynamic-lod)
+([try it in the browser](https://sunsided.github.io/dynamic-lod/)).
+
 ## Running the demo
 
 ```sh
